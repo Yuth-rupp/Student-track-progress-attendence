@@ -1,0 +1,154 @@
+rules_version = '2';
+
+// RollCall — Firestore Security Rules
+// Paste this file into Firebase Console > Firestore Database > Rules > Publish.
+// Every record is strictly isolated under users/{uid}/... and accessible only
+// to that authenticated owner.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function hasValidSize(maxKeys) {
+      return request.resource.data.keys().size() <= maxKeys;
+    }
+
+    function isOptionalString(field, maxLen) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] == null
+        || (request.resource.data[field] is string && request.resource.data[field].size() <= maxLen);
+    }
+
+    function isRequiredString(field, minLen, maxLen) {
+      return (field in request.resource.data)
+        && request.resource.data[field] is string
+        && request.resource.data[field].size() >= minLen
+        && request.resource.data[field].size() <= maxLen;
+    }
+
+    function isDateStr(field) {
+      return (field in request.resource.data)
+        && request.resource.data[field] is string
+        && request.resource.data[field].matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isMonthUnlocked(uid, dateStr) {
+      let monthKey = dateStr[0:7];
+      let lockPath = /databases/$(database)/documents/users/$(uid)/monthLocks/$(monthKey);
+      return !exists(lockPath) || get(lockPath).data.locked != true;
+    }
+
+    // Teacher settings singleton (users/{uid}/settings/app)
+    match /users/{uid}/settings/{docId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && docId == 'app'
+        && hasValidSize(30)
+        && isOptionalString('schoolName', 120)
+        && isOptionalString('teacherName', 120)
+        && isOptionalString('followUpTemplateEn', 1000)
+        && isOptionalString('followUpTemplateKh', 1000)
+        && isOptionalString('pinHash', 256)
+        && isOptionalString('pinSalt', 128)
+        && (!('theme' in request.resource.data) || request.resource.data.theme in ['light', 'dark'])
+        && (!('language' in request.resource.data) || request.resource.data.language in ['en', 'km']);
+      allow delete: if isOwner(uid);
+    }
+
+    // Classes (users/{uid}/classes/{classId})
+    match /users/{uid}/classes/{classId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && hasValidSize(20)
+        && request.resource.data.id == classId
+        && isRequiredString('name', 1, 120)
+        && isOptionalString('color', 32)
+        && isOptionalString('startTime', 10)
+        && isOptionalString('endTime', 10)
+        && request.resource.data.meetingDays is list
+        && request.resource.data.meetingDays.size() <= 7;
+      allow delete: if isOwner(uid);
+    }
+
+    // Students (users/{uid}/students/{studentId})
+    match /users/{uid}/students/{studentId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && hasValidSize(20)
+        && request.resource.data.id == studentId
+        && isRequiredString('classId', 1, 128)
+        && isRequiredString('name', 1, 160)
+        && isOptionalString('nickname', 60)
+        && isOptionalString('studentCode', 40)
+        && isOptionalString('contact', 120);
+      allow delete: if isOwner(uid);
+    }
+
+    // Sessions (users/{uid}/sessions/{sessionId})
+    match /users/{uid}/sessions/{sessionId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && hasValidSize(15)
+        && request.resource.data.id == sessionId
+        && isRequiredString('classId', 1, 128)
+        && isDateStr('date')
+        && request.resource.data.status in ['active', 'cancelled', 'holiday']
+        && isOptionalString('note', 500)
+        && isMonthUnlocked(uid, request.resource.data.date);
+      allow delete: if isOwner(uid)
+        && isMonthUnlocked(uid, resource.data.date);
+    }
+
+    // Attendance entries (users/{uid}/attendance/{attendanceId})
+    match /users/{uid}/attendance/{attendanceId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && hasValidSize(20)
+        && request.resource.data.id == attendanceId
+        && isRequiredString('classId', 1, 128)
+        && isRequiredString('studentId', 1, 128)
+        && isDateStr('date')
+        && request.resource.data.status in ['present', 'late', 'permission', 'absent']
+        && isOptionalString('reason', 80)
+        && isOptionalString('note', 500)
+        && isOptionalString('sourcePermissionId', 128)
+        && isMonthUnlocked(uid, request.resource.data.date);
+      allow delete: if isOwner(uid)
+        && isMonthUnlocked(uid, resource.data.date);
+    }
+
+    // Pre-logged permissions (users/{uid}/permissions/{permissionId})
+    match /users/{uid}/permissions/{permissionId} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && hasValidSize(15)
+        && request.resource.data.id == permissionId
+        && isRequiredString('classId', 1, 128)
+        && isRequiredString('studentId', 1, 128)
+        && isDateStr('startDate')
+        && isDateStr('endDate')
+        && isOptionalString('reason', 80)
+        && isOptionalString('note', 500);
+      allow delete: if isOwner(uid);
+    }
+
+    // Month locks (users/{uid}/monthLocks/{month})
+    match /users/{uid}/monthLocks/{month} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && month.matches('^\\d{4}-\\d{2}$')
+        && hasValidSize(10)
+        && request.resource.data.month == month
+        && request.resource.data.locked is bool;
+      allow delete: if isOwner(uid);
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

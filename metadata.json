@@ -1,0 +1,6 @@
+{
+  "name": "RollCall — Student Attendance Tracker",
+  "description": "Fast, mobile-first student attendance and progress tracker for teachers with English and Khmer support, offline-ready local storage, and one-handed roll call.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
